@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="bg">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#0b171d">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<title>The Last Lantern</title>
+<style>
+html, body { margin: 0; padding: 0; height: 100%; background: #0b171d; overflow: hidden; overscroll-behavior: none; }
+body { touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; color: #f3e9d1; font-family: Georgia, 'Times New Roman', serif; }
+#canvas { display: block; position: fixed; inset: 0; width: 100%; height: 100%; outline: none; }
+#veil { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 28px; padding: 32px; text-align: center;
+	background: radial-gradient(120% 80% at 50% 62%, #1c4a57 0%, #0f2c36 45%, #0b171d 100%); }
+#veil h1 { margin: 0; font-weight: 500; font-size: clamp(34px, 9vw, 64px); line-height: 1.05; letter-spacing: 0.01em; }
+#ember { width: 14px; height: 14px; border-radius: 50%; background: #ff922d; box-shadow: 0 0 28px 10px rgba(255, 146, 45, 0.45); animation: flicker 2.4s ease-in-out infinite; }
+@keyframes flicker { 0%, 100% { opacity: 0.85; transform: scale(1); } 45% { opacity: 1; transform: scale(1.12); } 70% { opacity: 0.7; transform: scale(0.96); } }
+#bar { width: min(260px, 62vw); height: 3px; background: #27383a; overflow: hidden; }
+#bar > i { display: block; height: 100%; width: 0; background: #ff922d; transition: width 0.2s linear; }
+#start { display: none; font: inherit; font-size: clamp(20px, 5.4vw, 30px); color: #0b171d; background: #ff922d; border: 0; padding: 16px 38px; min-height: 60px; cursor: pointer; }
+#start:active { background: #fff1c9; }
+#note { font-size: 15px; font-style: italic; opacity: 0.7; min-height: 1.3em; max-width: 30em; white-space: pre-line; }
+@media (prefers-reduced-motion: reduce) { #ember { animation: none; } }
+</style>
+<link id="-gd-engine-icon" rel="icon" type="image/png" href="index.icon.png" />
+<link rel="apple-touch-icon" href="index.apple-touch-icon.png"/>
+
+</head>
+<body>
+<canvas id="canvas" tabindex="0">Your browser does not support the canvas tag.</canvas>
+<div id="veil">
+	<div id="ember"></div>
+	<h1 id="title">Последният<br>фенер</h1>
+	<div id="bar"><i id="fill"></i></div>
+	<button id="start" type="button">Започни</button>
+	<div id="note"></div>
+</div>
+<noscript>Your browser does not support JavaScript.</noscript>
+<script src="index.js"></script>
+<script>
+// Safari keeps a page silent unless sound is switched on from inside a tap
+// or click. The engine opens its audio a moment after "Begin" is pressed,
+// which Safari no longer counts as part of the tap. So every audio context
+// the engine opens is remembered here and woken on each touch, click or key
+// until it runs (and again after Safari interrupts it, e.g. on a tab switch).
+const audioContexts = [];
+(function () {
+	const Native = window.AudioContext || window.webkitAudioContext;
+	if (!Native) {
+		return;
+	}
+	const Tracked = function (...args) {
+		const context = new Native(...args);
+		audioContexts.push(context);
+		return context;
+	};
+	Tracked.prototype = Native.prototype;
+	window.AudioContext = Tracked;
+	if (window.webkitAudioContext) {
+		window.webkitAudioContext = Tracked;
+	}
+	function wakeAudio() {
+		audioContexts.forEach((context) => {
+			if (context.state !== 'running' && context.state !== 'closed') {
+				context.resume().catch(() => {});
+			}
+		});
+	}
+	['pointerdown', 'pointerup', 'touchstart', 'touchend', 'mousedown', 'click', 'keydown'].forEach((type) => {
+		window.addEventListener(type, wakeAudio, { capture: true, passive: true });
+	});
+}());
+
+// On an iPhone the ring/silent switch mutes web game audio unless the page
+// says it is playing media. Called from the "Begin" tap.
+function claimPlayback() {
+	if (navigator.audioSession) {
+		try { navigator.audioSession.type = 'playback'; } catch (err) { /* older Safari */ }
+		return;
+	}
+	const silence = new Audio('data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=');
+	silence.loop = true;
+	silence.play().catch(() => {});
+}
+
+const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":false,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":12280288,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
+const GODOT_THREADS_ENABLED = false;
+const engine = new Engine(GODOT_CONFIG);
+
+(function () {
+	const texts = {
+		en: { title: 'The Last<br>Lantern', begin: 'Begin', loading: 'Lighting the lamps…', turn: 'Hold your phone upright.' },
+		de: { title: 'Die letzte<br>Laterne', begin: 'Beginnen', loading: 'Die Laternen werden entzündet …', turn: 'Halte dein Handy hochkant.' },
+		bg: { title: 'Последният<br>фенер', begin: 'Започни', loading: 'Фенерите се палят…', turn: 'Дръж телефона изправен.' },
+	};
+	// The web version is Bulgarian by default, like the game inside it.
+	const text = texts.bg;
+	document.title = 'Последният фенер';
+	const veil = document.getElementById('veil');
+	const fill = document.getElementById('fill');
+	const bar = document.getElementById('bar');
+	const start = document.getElementById('start');
+	const note = document.getElementById('note');
+	document.getElementById('title').innerHTML = text.title;
+	start.textContent = text.begin;
+	note.textContent = text.loading;
+
+	function fail(err) {
+		console.error(err);
+		bar.style.display = 'none';
+		start.style.display = 'none';
+		note.textContent = err instanceof Error ? err.message : String(err || 'An unknown error occurred.');
+	}
+
+	const missing = Engine.getMissingFeatures({ threads: GODOT_THREADS_ENABLED });
+	if (missing.length !== 0) {
+		fail('This browser cannot run the game. Missing:\n' + missing.join('\n'));
+		return;
+	}
+
+	// Download and prepare everything first; the game itself starts on a tap,
+	// because browsers only allow sound after the player touches the page.
+	const executable = GODOT_CONFIG['executable'];
+	const pack = GODOT_CONFIG['mainPack'] || (executable + '.pck');
+	const progress = { engine: 0, pack: 0 };
+	function show() { fill.style.width = Math.round((progress.engine * 0.6 + progress.pack * 0.4) * 100) + '%'; }
+	GODOT_CONFIG['onProgress'] = function (current, total) {
+		if (total > 0) { progress.engine = current / total; show(); }
+	};
+	Promise.all([engine.init(executable), engine.preloadFile(pack, pack)]).then(() => {
+		progress.engine = 1; progress.pack = 1; show();
+		bar.style.visibility = 'hidden';
+		note.textContent = window.innerWidth > window.innerHeight && 'ontouchstart' in window ? text.turn : '';
+		start.style.display = 'block';
+		start.addEventListener('click', () => {
+			start.disabled = true;
+			claimPlayback();
+			engine.start({ args: ['--main-pack', pack] }).then(() => {
+				veil.remove();
+				document.getElementById('canvas').focus();
+			}, fail);
+		}, { once: true });
+	}, fail);
+}());
+</script>
+</body>
+</html>
+
