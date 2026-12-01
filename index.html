@@ -61,6 +61,9 @@ const audioContexts = [];
 		window.webkitAudioContext = Tracked;
 	}
 	function wakeAudio() {
+		if (document.hidden) {
+			return;
+		}
 		audioContexts.forEach((context) => {
 			if (context.state !== 'running' && context.state !== 'closed') {
 				context.resume().catch(() => {});
@@ -73,18 +76,57 @@ const audioContexts = [];
 }());
 
 // On an iPhone the ring/silent switch mutes web game audio unless the page
-// says it is playing media. Called from the "Begin" tap.
+// says it is playing media. Called from the "Begin" tap. Saying so also lets
+// iOS keep playing in the background like a music app, so the claim is
+// dropped whenever the page is hidden (see below).
+let playbackClaimed = false;
+let silence = null;
 function claimPlayback() {
+	playbackClaimed = true;
 	if (navigator.audioSession) {
 		try { navigator.audioSession.type = 'playback'; } catch (err) { /* older Safari */ }
 		return;
 	}
-	const silence = new Audio('data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=');
-	silence.loop = true;
+	if (!silence) {
+		silence = new Audio('data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=');
+		silence.loop = true;
+	}
 	silence.play().catch(() => {});
 }
 
-const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":false,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":12280288,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
+// When the tab is switched, the browser closed or the phone locked, every
+// sound stops at once, here in the page: the game itself stops running in a
+// hidden tab and could not do it. The game pauses itself as well.
+function releasePlayback() {
+	audioContexts.forEach((context) => {
+		if (context.state === 'running') {
+			context.suspend().catch(() => {});
+		}
+	});
+	if (silence) {
+		silence.pause();
+	}
+	if (navigator.audioSession) {
+		try { navigator.audioSession.type = 'auto'; } catch (err) { /* older Safari */ }
+	}
+}
+function pageVisibilityChanged() {
+	if (document.hidden) {
+		releasePlayback();
+	} else if (playbackClaimed) {
+		claimPlayback();
+		audioContexts.forEach((context) => {
+			if (context.state === 'suspended') {
+				context.resume().catch(() => {});
+			}
+		});
+	}
+}
+document.addEventListener('visibilitychange', pageVisibilityChanged);
+window.addEventListener('pagehide', releasePlayback);
+window.addEventListener('pageshow', pageVisibilityChanged);
+
+const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":false,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":12280880,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
 const GODOT_THREADS_ENABLED = false;
 const engine = new Engine(GODOT_CONFIG);
 
